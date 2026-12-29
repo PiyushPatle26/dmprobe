@@ -15,11 +15,30 @@ core: halt -> capture -> match stage -> report -> recover -> verify
    |
    | backend interface
    v
-backend (riscv, aarch64, ...)
+backend (riscv, aarch64, arm32, ...)
    |
    v
 OpenOCD (via labgrid's existing path)
 ```
+
+## How it fits into labgrid
+
+Based on labgrid commit `9ea444bf`:
+
+- `OpenOCDDriver` starts a new `openocd` process for every call, with gdb, telnet and tcl ports disabled, and discards the output. Capture is therefore a single-shot invocation: `init`, halt, read registers and memory, print machine-parsable lines, `shutdown`. A halted core's state is static, so nothing is lost by not keeping a session. The first upstream patch makes `execute()` return the output.
+- The diagnostic is a driver exposing a diagnosis protocol. Names are provisional.
+- Recovery is a `GraphStrategy` (off, diagnosing, recovering, verifying, shell, with failure edges), reusing `FlashromDriver`, `OpenOCDDriver`, `USBSDMuxDriver` and the HID relay driver.
+- `USBDebugger` already matches FT2232H adapters, so the resource layer needs no change.
+
+## Data model
+
+- `CpuState`: architecture, core id, `pc`, `sp`, general registers, a dictionary of architecture-specific system registers, and memory windows.
+- `ExceptionInfo`: numeric cause, cause name, faulting address, interrupt flag.
+- `Diagnosis`: stage, symbol, offset, confidence, evidence list, core id.
+
+## Stage matching
+
+A per-board `stages.yaml` lists each stage's firmware ELF, link address and relocation rule. The matcher resolves the program counter to a stage and function using ELF program headers and symbol sizes. For U-Boot after relocation it reads `gd` through the backend's register, finds `offsetof(gd_t, reloc_off)` from DWARF, reads `reloc_off` from target memory and subtracts it. If that is not possible it says so and lowers confidence instead of guessing. When the board is outside the debug boundary, the last serial-log marker is used, and such diagnoses are reported separately from hardware captures.
 
 ## What the core does
 
@@ -37,7 +56,7 @@ OpenOCD (via labgrid's existing path)
 - Which symbols and address ranges identify each boot stage for that architecture and firmware.
 - Any architecture-specific OpenOCD commands.
 
-Examples of what differs between architectures: RISC-V exposes `mcause`, `mepc`, `mtval` and `mtvec` and has harts. AArch64 exposes `ESR_ELx`, `ELR_ELx` and `FAR_ELx` and has exception levels. The interface is designed against both so that it is not shaped by RISC-V assumptions.
+Examples of what differs between architectures: RISC-V exposes `mcause`, `mepc`, `mtval` and `mtvec` and has harts. AArch64 exposes `ESR_ELx`, `ELR_ELx` and `FAR_ELx` and has exception levels. ARM32 has processor modes, banked registers, `DFSR`/`DFAR`/`IFSR` and an exception vector table. The interface is designed against all three so that it is not shaped by RISC-V assumptions.
 
 ## Rules we hold ourselves to
 
@@ -47,7 +66,11 @@ Examples of what differs between architectures: RISC-V exposes `mcause`, `mepc`,
 
 ## What is validated
 
-RISC-V is validated on real hardware. The AArch64 backend is a reference implementation validated on recorded captures. It shows that the interface holds a second architecture, and it is not a claim of hardware-validated AArch64 support.
+RISC-V (VisionFive 2, HiFive Unmatched), AArch64 (SK-AM62B) and ARM32 (BeagleBone Black) are validated on hardware where debug access allows. A backend whose board turns out not to be debuggable is validated on recorded captures instead, and its README says so.
+
+## Boards without JTAG
+
+A console-only backend implements the same interface but captures nothing and declares its debug boundary as none. The core then marks the diagnosis as log-inferred, built from serial markers and, where available, SPI bus observation, and runs the same recovery strategy. This keeps the layering rule intact: the core does not know whether a backend can halt a processor.
 
 ## Open questions
 

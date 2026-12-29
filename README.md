@@ -11,7 +11,7 @@ When firmware fails before the serial console starts, automated testing reports 
 1. **Diagnostic driver.** On boot timeout, halt the processor through the OpenOCD path labgrid already provides, then read hart ID, PC, mcause, mtval, mepc, mtvec and memory around the fault.
 2. **Boot stage strategy.** Match the captured state against the symbols and addresses of the firmware actually flashed, so the report names the stage that failed (SPL, OpenSBI, U-Boot, kernel) instead of listing register values.
 3. **Recovery strategy.** Restore a known-good image by the most reliable open method for each board, verify it, and continue testing without a person. SPI NOR access over the debug transport is a fallback where the hardware supports it.
-4. **Board-specific labgrid integration** for VisionFive 2, Milk-V Mars and Milk-V Duo 256M, each recording its measured debug boundary.
+4. **Board-specific labgrid integration** for four JTAG-capable boards across three architectures (VisionFive 2, SiFive HiFive Unmatched, TI SK-AM62B, BeagleBone Black), each recording its measured debug boundary.
 
 ## What it is not
 
@@ -27,18 +27,28 @@ The core workflow (halt on timeout, capture, stage matching, report, recovery) i
 
 | Backend | Planned validation |
 |---|---|
-| RISC-V | On hardware: VisionFive 2, Duo 256M, with Mars as the control case |
-| AArch64 | Reference backend, on recorded captures. Not a claim of hardware-validated AArch64 support |
+| RISC-V | On hardware: VisionFive 2, HiFive Unmatched |
+| AArch64 | On hardware: TI SK-AM62B, if debug access allows. Recorded captures otherwise |
+| ARM32 | On hardware: BeagleBone Black, if debug access allows. Recorded captures otherwise |
+
+Each backend's README states which validation method was actually used.
 
 ## Target boards
 
+Only boards with a confirmed JTAG path are in scope.
+
 | Board | SoC | Role |
 |---|---|---|
-| StarFive VisionFive 2 | JH7110 | Baseline. JTAG is available through the 40-pin header once the board software configures the pins |
-| Milk-V Mars | JH7110 | Control case. No accessible JTAG path has been found so far |
-| Milk-V Duo 256M | SG2002 | Second vendor |
+| StarFive VisionFive 2 | JH7110 (RISC-V) | Baseline. JTAG is available through the 40-pin header once the board software configures the pins |
+| SiFive HiFive Unmatched | FU740 (RISC-V) | Second vendor. Onboard USB JTAG, OpenOCD config available |
+| TI SK-AM62B | AM625 (AArch64) | First non-RISC-V architecture. Onboard XDS110, TI documents OpenOCD use |
+| BeagleBone Black | AM335x (ARM32) | Second non-RISC-V architecture. JTAG header must be soldered on. OpenOCD reliability to be confirmed |
 
-Megrez and Vega are stretch targets, bought only if the first three are done.
+Megrez and Vega are stretch targets, considered only if the first four are done and a JTAG path is confirmed for them.
+
+## Extension: boards without JTAG
+
+Outside the planned milestones, and pursued only if capacity allows: boards with no usable JTAG interface, such as the Milk-V Mars and Milk-V Duo 256M. A console-only backend builds the diagnosis from serial log markers and, where possible, from observing the SPI flash bus with a logic analyser, and the recovery strategy is reused unchanged. Comparing these results to the JTAG boards shows how much of an early boot failure can be diagnosed with no debugger. See [docs/roadmap.md](docs/roadmap.md) and [docs/jtag-paths.md](docs/jtag-paths.md).
 
 ## Evaluation method
 
@@ -56,7 +66,7 @@ Negative results are reported with the same evidence as positive ones.
 | Milestone | Scope | Status |
 |---|---|---|
 | 1 | Test rig and measured debug boundary | planned |
-| 2 | Architecture-neutral core, RISC-V backend, diagnosis | planned |
+| 2 | Architecture-neutral core, three backends, diagnosis | planned |
 | 3 | Unattended recovery | planned |
 | 4 | Upstream submission and publication | planned |
 
@@ -69,6 +79,7 @@ src/dmprobe/
   backend/        architecture backend interface and conformance suite
     riscv.py
     aarch64.py
+    arm32.py
   diagnose.py     diagnostic driver
   stage.py        boot stage matching against firmware symbols
   recover.py      recovery strategy
